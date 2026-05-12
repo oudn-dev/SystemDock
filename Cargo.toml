@@ -1,0 +1,31 @@
+[package]
+name = "SystemDock"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+slint = "1.16.0"
+i-slint-backend-winit = "1.16.0"
+winit = "0.30.5"
+sysinfo = "0.38.4"
+tokio = { version = "1.52.1", features = ["full"] }
+tray-icon = "0.22.0"
+muda = "0.17.2"
+serde = { version = "1.0.218", features = ["derive"] }
+toml = "0.8.20"
+directories = "6.0.0"
+windows = { version = "0.60.0", features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_Security",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation",
+    "Win32_System_Com",
+] }
