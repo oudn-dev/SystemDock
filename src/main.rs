@@ -2,6 +2,7 @@
 
 use sysinfo::{CpuRefreshKind, Networks, RefreshKind, System, Disks};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::collections::VecDeque;
 use serde::{Serialize, Deserialize};
@@ -741,14 +742,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let window_handle = main_window.as_weak();
     let bar_handle = main_bar.as_weak();
+    let monitor_visible = Arc::new(AtomicBool::new(false));
 
     // MainBarのアイコンクリック
     main_bar.on_icon_clicked({
         let handle = window_handle.clone();
+        let visible_clone = Arc::clone(&monitor_visible);
         move || {
             if let Some(ui) = handle.upgrade() {
                 let current = ui.get_is_visible();
-                ui.set_is_visible(!current);
+                let next = !current;
+                ui.set_is_visible(next);
+                visible_clone.store(next, Ordering::Relaxed);
             }
         }
     });
@@ -921,12 +926,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let comp_clone = Arc::clone(&comp_arc);
     let mut disks_monitor = disks;
     let handle_clone = window_handle.clone();
+    let visible_for_loop = Arc::clone(&monitor_visible);
 
     // 更新タスク (既存のループ)
     tokio::spawn(async move {
         let mut loop_counter: u64 = 0;
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            
+            // 非表示時は更新をスキップしてリソース消費を抑える
+            if !visible_for_loop.load(Ordering::Relaxed) {
+                continue;
+            }
+
             loop_counter += 1;
 
             let (cpu_usage, mem_total, mem_used, mem_percent) = {
@@ -1044,6 +1056,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let anim_handle = window_handle.clone();
     let bar_handle_tray = bar_handle.clone();
     let reposition_clone = reposition_bar.clone();
+    let visible_for_tray = Arc::clone(&monitor_visible);
 
     tokio::spawn(async move {
         while let Ok(event) = menu_channel.recv() {
@@ -1051,13 +1064,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = slint::invoke_from_event_loop(|| std::process::exit(0));
             } else if event.id == show_monitor_id {
                 let handle = anim_handle.clone();
+                let v = Arc::clone(&visible_for_tray);
                 let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = handle.upgrade() { ui.set_is_visible(true); ui.show().unwrap(); apply_taskbar_hide(ui.window()); }
+                    if let Some(ui) = handle.upgrade() { 
+                        ui.set_is_visible(true); 
+                        v.store(true, Ordering::Relaxed);
+                        ui.show().unwrap(); 
+                        apply_taskbar_hide(ui.window()); 
+                    }
                 });
             } else if event.id == hide_monitor_id {
                 let handle = anim_handle.clone();
+                let v = Arc::clone(&visible_for_tray);
                 let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = handle.upgrade() { ui.set_is_visible(false); }
+                    if let Some(ui) = handle.upgrade() { 
+                        ui.set_is_visible(false); 
+                        v.store(false, Ordering::Relaxed);
+                    }
                 });
             } else if event.id == bar_visible_id {
                 let handle = bar_handle_tray.clone();
