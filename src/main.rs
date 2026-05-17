@@ -97,7 +97,8 @@ slint::slint! {
     import { VerticalBox, HorizontalBox } from "std-widgets.slint";
 
     export struct DiskInfo {
-        name: string, mount: string, total: string, used: string, free: string, read_speed: string, write_speed: string, percent: float,
+        name: string, mount: string, total: string, used: string, free: string, 
+        read-speed: string, write-speed: string, percent: float,
     }
     export struct BTDeviceInfo {
         name: string, status: string, connected: bool,
@@ -106,7 +107,7 @@ slint::slint! {
         name: string, usage: string,
     }
     export struct GpuInfo {
-        name: string, usage: float, mem_total: string, mem_used: string, mem_percent: float,
+        name: string, usage: float, mem-total: string, mem-used: string, mem-percent: float,
     }
 
     export component KeeperWindow inherits Window {
@@ -136,46 +137,50 @@ slint::slint! {
         no-frame: true; background: transparent; always-on-top: true;
         width: { if (is-horizontal) { return 400px; } return 60px; }
         height: { if (is-horizontal) { return 60px; } return 400px; }
-        property <bool> expanded: !auto-hide || ta.has-hover;
+        property <bool> expanded: { if (!auto-hide || ta.has-hover) { return true; } return false; }
         ta := TouchArea {
             width: 100%; height: 100%;
-            pointer-event(event) => { if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) { root.show-context-menu(); } }
-        }
-        Rectangle {
-            width: 100%; height: 100%;
-            background: @linear-gradient(135deg, rgba(40, 40, 50, 0.8) 0%, rgba(25, 25, 30, 0.9) 100%);
-            border-radius: 15px; border-width: 1px; border-color: rgba(255, 255, 255, 0.1);
-            x: {
-                if (side == "left" && !expanded) { return -parent.width + 6px; }
-                if (side == "right" && !expanded) { return parent.width - 6px; }
-                return 0;
+            pointer-event(event) => { 
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) { 
+                    root.show-context-menu(); 
+                } 
             }
-            y: {
-                if (side == "top" && !expanded) { return -parent.height + 6px; }
-                if (side == "bottom" && !expanded) { return parent.height - 6px; }
-                return 0;
-            }
-            animate x, y { duration: 200ms; easing: ease-out; }
-            if is-horizontal : HorizontalLayout {
-                padding: 10px; spacing: 15px; alignment: center;
-                Rectangle {
-                    width: 40px; height: 40px; 
-                    background: { if (touch-monitor.has-hover) { return rgba(255, 255, 255, 0.2); } return rgba(255, 255, 255, 0.1); }
-                    border-radius: 8px;
-                    Text { text: "📊"; font-size: 20px; }
-                    touch-monitor := TouchArea { clicked => { root.icon-clicked(); } }
-                    animate background { duration: 150ms; }
+            Rectangle {
+                width: 100%; height: 100%;
+                background: @linear-gradient(135deg, rgba(40, 40, 50, 0.8) 0%, rgba(25, 25, 30, 0.9) 100%);
+                border-radius: 15px; border-width: 1px; border-color: rgba(255, 255, 255, 0.1);
+                x: {
+                    if (side == "left" && !expanded) { return -parent.width + 6px; }
+                    if (side == "right" && !expanded) { return parent.width - 6px; }
+                    return 0;
                 }
-            }
-            if !is-horizontal : VerticalLayout {
-                padding: 10px; spacing: 15px; alignment: center;
-                Rectangle {
-                    width: 40px; height: 40px; 
-                    background: { if (touch-monitor-v.has-hover) { return rgba(255, 255, 255, 0.2); } return rgba(255, 255, 255, 0.1); }
-                    border-radius: 8px;
-                    Text { text: "📊"; font-size: 20px; }
-                    touch-monitor-v := TouchArea { clicked => { root.icon-clicked(); } }
-                    animate background { duration: 150ms; }
+                y: {
+                    if (side == "top" && !expanded) { return -parent.height + 6px; }
+                    if (side == "bottom" && !expanded) { return parent.height - 6px; }
+                    return 0;
+                }
+                animate x, y { duration: 200ms; easing: ease-out; }
+                if (is-horizontal) : HorizontalLayout {
+                    padding: 10px; spacing: 15px; alignment: center;
+                    Rectangle {
+                        width: 40px; height: 40px; 
+                        background: { if (touch-monitor.has-hover) { return rgba(255, 255, 255, 0.2); } return rgba(255, 255, 255, 0.1); }
+                        border-radius: 8px;
+                        Text { text: "📊"; font-size: 20px; }
+                        touch-monitor := TouchArea { clicked => { root.icon-clicked(); } }
+                        animate background { duration: 150ms; }
+                    }
+                }
+                if (!is-horizontal) : VerticalLayout {
+                    padding: 10px; spacing: 15px; alignment: center;
+                    Rectangle {
+                        width: 40px; height: 40px; 
+                        background: { if (touch-monitor-v.has-hover) { return rgba(255, 255, 255, 0.2); } return rgba(255, 255, 255, 0.1); }
+                        border-radius: 8px;
+                        Text { text: "📊"; font-size: 20px; }
+                        touch-monitor-v := TouchArea { clicked => { root.icon-clicked(); } }
+                        animate background { duration: 150ms; }
+                    }
                 }
             }
         }
@@ -202,7 +207,15 @@ slint::slint! {
             animate opacity { duration: 250ms; easing: ease-in-out; } animate y { duration: 250ms; easing: ease-out; }
             TouchArea {
                 width: 100%; height: 100%;
-                pointer-event(event) => { if (event.kind == PointerEventKind.down) { if (event.button == PointerEventButton.left) { root.request-drag(); } else if (event.button == PointerEventButton.right) { root.show-context-menu(); } } }
+                pointer-event(event) => { 
+                    if (event.kind == PointerEventKind.down) { 
+                        if (event.button == PointerEventButton.left) { 
+                            root.request-drag(); 
+                        } else if (event.button == PointerEventButton.right) { 
+                            root.show-context-menu(); 
+                        } 
+                    } 
+                }
             }
             layout := VerticalLayout {
                 padding: 20px; spacing: 12px; alignment: start;
@@ -261,7 +274,12 @@ slint::slint! {
                                 progress: gpu.usage; 
                                 bar-color: { if (gpu.usage > 80.0) { return #ff5555; } return #cc88ff; }
                             }
-                            HorizontalBox { padding: 0; Text { text: "VRAM"; color: #888888; font-size: 10px; } Rectangle { horizontal-stretch: 1; } Text { text: gpu.mem_used + " / " + gpu.mem_total; color: #aaaaaa; font-size: 10px; } }
+                            HorizontalBox { 
+                                padding: 0; 
+                                Text { text: "VRAM"; color: #888888; font-size: 10px; } 
+                                Rectangle { horizontal-stretch: 1; } 
+                                Text { text: gpu.mem-used + " / " + gpu.mem-total; color: #aaaaaa; font-size: 10px; } 
+                            }
                             UsageBar { progress: gpu.mem-percent; bar-color: #8844ff; }
                         }
                         gpu-touch := TouchArea { enabled: root.animations-enabled; }
@@ -296,7 +314,7 @@ slint::slint! {
                                 for proc[i] in root.top-mem-processes : HorizontalLayout { Text { text: proc.name; color: #cccccc; font-size: 9px; } Rectangle { horizontal-stretch: 1; } Text { text: proc.usage; color: #aaaaff; font-size: 9px; } }
                             }
                         }
-                        mem-touch := TouchArea { enabled: root.animations_enabled; }
+                        mem-touch := TouchArea { enabled: root.animations-enabled; }
                     }
                 }
                 HorizontalLayout {
