@@ -729,6 +729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = rt.enter();
 
     let settings = load_settings();
+    let settings_arc = Arc::new(Mutex::new(settings.clone()));
 
     let keeper_window = KeeperWindow::new()?;
     keeper_window.show()?;
@@ -927,6 +928,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut disks_monitor = disks;
     let handle_clone = window_handle.clone();
     let visible_for_loop = Arc::clone(&monitor_visible);
+    let settings_for_loop_task = Arc::clone(&settings_arc);
 
     // 更新タスク (既存のループ)
     tokio::spawn(async move {
@@ -953,21 +955,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (cpu_avg, format_mem(total), format_mem(used), percent)
             };
 
-            let mut top_cpu = Vec::new();
-            let mut top_mem = Vec::new();
+            let mut top_cpu = None;
+            let mut top_mem = None;
             if loop_counter % 3 == 0 {
                 let mut sys = sys_clone.lock().unwrap();
                 sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
                 let mut processes: Vec<_> = sys.processes().values().collect();
                 processes.sort_by(|a, b| b.cpu_usage().partial_cmp(&a.cpu_usage()).unwrap_or(std::cmp::Ordering::Equal));
-                top_cpu = processes.iter().take(3).map(|p| ProcessInfo { name: p.name().to_string_lossy().to_string().into(), usage: format!("{:.1}%", p.cpu_usage()).into() }).collect();
+                top_cpu = Some(processes.iter().take(3).map(|p| ProcessInfo { name: p.name().to_string_lossy().to_string().into(), usage: format!("{:.1}%", p.cpu_usage()).into() }).collect::<Vec<_>>());
                 processes.sort_by(|a, b| b.memory().cmp(&a.memory()));
-                top_mem = processes.iter().take(3).map(|p| ProcessInfo { name: p.name().to_string_lossy().to_string().into(), usage: format_mem(p.memory()).into() }).collect();
+                top_mem = Some(processes.iter().take(3).map(|p| ProcessInfo { name: p.name().to_string_lossy().to_string().into(), usage: format_mem(p.memory()).into() }).collect::<Vec<_>>());
             }
 
-            let mut gpu_list = Vec::new();
-            let mut disk_list = Vec::new();
+            let mut gpu_list = None;
+            let mut disk_list = None;
             if loop_counter % 5 == 0 {
+                let mut gpus = Vec::new();
                 {
                     let mut components = comp_clone.lock().unwrap();
                     components.refresh(true);
@@ -975,11 +978,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let label = component.label();
                         let lower_label = label.to_lowercase();
                         if lower_label.contains("gpu") || lower_label.contains("nvidia") || lower_label.contains("amd") || lower_label.contains("intel") || lower_label.contains("graphics") {
-                            gpu_list.push(GpuInfo { name: label.into(), usage: 0.0, mem_total: "---".into(), mem_used: "---".into(), mem_percent: 0.0 });
+                            gpus.push(GpuInfo { name: label.into(), usage: 0.0, mem_total: "---".into(), mem_used: "---".into(), mem_percent: 0.0 });
                         }
                     }
                 }
-                if gpu_list.is_empty() {
+                if gpus.is_empty() {
                     #[cfg(target_os = "windows")]
                     {
                         use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory, IDXGIFactory};
@@ -988,15 +991,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(desc) = unsafe { adapter.GetDesc() } {
                                     let name = String::from_utf16_lossy(&desc.Description).trim_matches(char::from(0)).trim().to_string();
                                     if !name.contains("Microsoft Basic Render") {
-                                        gpu_list.push(GpuInfo { name: name.into(), usage: 0.0, mem_total: format_mem(desc.DedicatedVideoMemory as u64).into(), mem_used: "---".into(), mem_percent: 0.0 });
+                                        gpus.push(GpuInfo { name: name.into(), usage: 0.0, mem_total: format_mem(desc.DedicatedVideoMemory as u64).into(), mem_used: "---".into(), mem_percent: 0.0 });
                                     }
                                 }
                             }
                         }
                     }
                 }
+                gpu_list = Some(gpus);
+
                 disks_monitor.refresh(true);
-                disk_list = disks_monitor.iter().map(|d| {
+                disk_list = Some(disks_monitor.iter().map(|d| {
                     let total = d.total_space();
                     let available = d.available_space();
                     let used = total - available;
@@ -1011,7 +1016,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         disk_io_history.insert(mount.clone(), (curr_read, curr_write));
                     }
                     DiskInfo { name: d.name().to_string_lossy().to_string().into(), mount: mount.into(), total: format_mem(total).into(), used: format_mem(used).into(), free: format_mem(available).into(), read_speed: format_bytes(read_speed).into(), write_speed: format_bytes(write_speed).into(), percent: (used as f32 / total as f32) * 100.0 }
-                }).collect();
+                }).collect::<Vec<_>>());
             }
 
             let mut bt_list = None;
@@ -1032,19 +1037,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let overall_max = max_down.max(max_up);
 
             let handle = handle_clone.clone();
+            let settings_for_loop = Arc::clone(&settings_for_loop_task);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = handle.upgrade() {
                     let pos = ui.window().position();
-                    let mut settings = load_settings();
+                    let mut settings = settings_for_loop.lock().unwrap();
                     if settings.window_x != pos.x || settings.window_y != pos.y {
                         settings.window_x = pos.x; settings.window_y = pos.y; save_settings(&settings);
                     }
                     ui.set_cpu_usage(cpu_usage); ui.set_mem_total(mem_total.into()); ui.set_mem_used(mem_used.into()); ui.set_mem_percent(mem_percent);
-                    if !top_cpu.is_empty() { ui.set_top_cpu_processes(std::rc::Rc::new(slint::VecModel::from(top_cpu)).into()); }
-                    if !top_mem.is_empty() { ui.set_top_mem_processes(std::rc::Rc::new(slint::VecModel::from(top_mem)).into()); }
+                    if let Some(top) = top_cpu { ui.set_top_cpu_processes(std::rc::Rc::new(slint::VecModel::from(top)).into()); }
+                    if let Some(top) = top_mem { ui.set_top_mem_processes(std::rc::Rc::new(slint::VecModel::from(top)).into()); }
                     ui.set_net_down(down_str.into()); ui.set_net_up(up_str.into()); ui.set_net_down_percent((current_down / max_down) * 100.0); ui.set_net_up_percent((current_up / max_up) * 100.0); ui.set_net_max_label(format!("(Max: {})", format_bytes(overall_max as u64)).into());
-                    if !gpu_list.is_empty() { ui.set_gpus(std::rc::Rc::new(slint::VecModel::from(gpu_list)).into()); }
-                    if !disk_list.is_empty() { ui.set_disks(std::rc::Rc::new(slint::VecModel::from(disk_list)).into()); }
+                    if let Some(list) = gpu_list { ui.set_gpus(std::rc::Rc::new(slint::VecModel::from(list)).into()); }
+                    if let Some(list) = disk_list { ui.set_disks(std::rc::Rc::new(slint::VecModel::from(list)).into()); }
                     if let Some(list) = bt_list { ui.set_bt_devices(std::rc::Rc::new(slint::VecModel::from(list)).into()); }
                 }
             });
@@ -1057,6 +1063,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bar_handle_tray = bar_handle.clone();
     let reposition_clone = reposition_bar.clone();
     let visible_for_tray = Arc::clone(&monitor_visible);
+    let settings_for_tray = Arc::clone(&settings_arc);
 
     tokio::spawn(async move {
         while let Ok(event) = menu_channel.recv() {
@@ -1084,9 +1091,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             } else if event.id == bar_visible_id {
                 let handle = bar_handle_tray.clone();
+                let s_clone = Arc::clone(&settings_for_tray);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = handle.upgrade() {
-                        let mut s = load_settings();
+                        let mut s = s_clone.lock().unwrap();
                         s.main_bar_visible = !s.main_bar_visible;
                         save_settings(&s);
                         if s.main_bar_visible { ui.show().unwrap(); apply_taskbar_hide(ui.window()); } else { ui.hide().unwrap(); }
@@ -1100,8 +1108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 let handle = bar_handle_tray.clone();
                 let reposition = reposition_clone.clone();
+                let s_clone = Arc::clone(&settings_for_tray);
                 let _ = slint::invoke_from_event_loop(move || {
-                    let mut s = load_settings();
+                    let mut s = s_clone.lock().unwrap();
                     s.main_bar_position = new_pos.clone();
                     save_settings(&s);
                     if let Some(ui) = handle.upgrade() {
@@ -1111,9 +1120,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             } else if event.id == anim_id {
                 let handle = anim_handle.clone();
+                let s_clone = Arc::clone(&settings_for_tray);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = handle.upgrade() {
-                        let mut s = load_settings();
+                        let mut s = s_clone.lock().unwrap();
                         s.animations_enabled = !s.animations_enabled;
                         save_settings(&s);
                         ui.set_animations_enabled(s.animations_enabled);
