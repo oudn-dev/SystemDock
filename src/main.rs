@@ -510,11 +510,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let main_window = AppWindow::new()?; main_window.set_animations_enabled(settings.animations_enabled); main_window.set_is_visible(false);
     let main_bar = MainBar::new()?; main_bar.set_is_horizontal(settings.main_bar_position == MainBarPosition::Top || settings.main_bar_position == MainBarPosition::Bottom);
 
-    let mut sys = System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()).with_memory(sysinfo::MemoryRefreshKind::everything()).with_processes(sysinfo::ProcessRefreshKind::everything()));
-    let networks = Networks::new_with_refreshed_list();
-    let mut disks = Disks::new_with_refreshed_list();
-    let mut components = sysinfo::Components::new_with_refreshed_list();
-    sys.refresh_cpu_usage(); sys.refresh_memory(); sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true); disks.refresh(true); components.refresh(true);
+    // sysinfo の初期化 (最初は最小限)
+    let mut sys = System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()).with_memory(sysinfo::MemoryRefreshKind::everything()));
+    let networks = Networks::new();
+    let mut disks = Disks::new();
+    let mut components = sysinfo::Components::new();
 
     let sys_arc = Arc::new(Mutex::new(sys));
     let net_arc = Arc::new(Mutex::new(networks));
@@ -565,6 +565,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
     };
+
+    // 初期化直後に一度クリアしてメモリを節約
+    clear_resources();
 
     main_bar.on_icon_clicked({
         let handle = window_handle.clone(); let visible_clone = Arc::clone(&monitor_visible); let notify = Arc::clone(&notify_update); let clear = clear_resources.clone();
