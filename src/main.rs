@@ -1,69 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod settings;
+mod windows_utils;
+
+use crate::settings::{load_settings, save_settings, MainBarPosition};
+use crate::windows_utils::{apply_taskbar_hide, get_disk_io_stats};
+
 use sysinfo::{CpuRefreshKind, Networks, RefreshKind, System, Disks};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::collections::VecDeque;
-use serde::{Serialize, Deserialize};
-use directories::ProjectDirs;
-use std::fs;
-use std::path::PathBuf;
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-enum MainBarPosition {
-    Bottom,
-    Top,
-    Left,
-    Right,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-struct AppSettings {
-    window_x: i32,
-    window_y: i32,
-    animations_enabled: bool,
-    main_bar_position: MainBarPosition,
-    main_bar_visible: bool,
-    main_bar_auto_hide: bool,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            window_x: 100,
-            window_y: 100,
-            animations_enabled: true,
-            main_bar_position: MainBarPosition::Bottom,
-            main_bar_visible: true,
-            main_bar_auto_hide: false,
-        }
-    }
-}
-
-fn get_config_path() -> Option<PathBuf> {
-    ProjectDirs::from("com", "resource-monitor", "SystemDock")
-        .map(|proj| {
-            let config_dir = proj.config_dir();
-            let _ = fs::create_dir_all(config_dir);
-            config_dir.join("config.toml")
-        })
-}
-
-fn load_settings() -> AppSettings {
-    get_config_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|content| toml::from_str(&content).ok())
-        .unwrap_or_default()
-}
-
-fn save_settings(settings: &AppSettings) {
-    if let Some(path) = get_config_path() {
-        if let Ok(content) = toml::to_string(settings) {
-            let _ = fs::write(path, content);
-        }
-    }
-}
 
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -78,20 +25,7 @@ use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::DeviceInformation;
 
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::HWND;
-#[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-};
-
-#[cfg(target_os = "windows")]
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-
-#[cfg(target_os = "windows")]
-use windows::Win32::System::Ioctl::IOCTL_DISK_PERFORMANCE;
-#[cfg(target_os = "windows")]
-use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL};
 
 slint::slint! {
     import { VerticalBox, HorizontalBox } from "std-widgets.slint";
@@ -403,41 +337,6 @@ slint::slint! {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn apply_taskbar_hide(window: &slint::Window) {
-    window.with_winit_window(|winit_win: &winit::window::Window| {
-        if let Ok(handle) = winit_win.window_handle() {
-            if let RawWindowHandle::Win32(h) = handle.as_raw() {
-                let hwnd = HWND(h.hwnd.get() as *mut _);
-                unsafe {
-                    let mut style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    style &= !(WS_EX_APPWINDOW.0 as isize);
-                    style |= WS_EX_TOOLWINDOW.0 as isize;
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-                    let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-                }
-            }
-        }
-    });
-}
-
-#[cfg(target_os = "windows")]
-fn get_disk_io_stats(mount_point: &str) -> Option<(u64, u64)> {
-    use windows::Win32::System::IO::DeviceIoControl;
-    use windows::Win32::System::Ioctl::DISK_PERFORMANCE;
-    use windows::core::HSTRING;
-    let drive = mount_point.trim_end_matches('\\');
-    let path = HSTRING::from(format!("\\\\.\\{}", drive));
-    unsafe {
-        let handle = CreateFileW(&path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None).ok()?;
-        let mut perf = DISK_PERFORMANCE::default();
-        let mut bytes_returned = 0;
-        let result = DeviceIoControl(handle, IOCTL_DISK_PERFORMANCE, None, 0, Some(&mut perf as *mut _ as *mut _), std::mem::size_of::<DISK_PERFORMANCE>() as u32, Some(&mut bytes_returned), None);
-        let _ = windows::Win32::Foundation::CloseHandle(handle);
-        if result.is_ok() { Some((perf.BytesRead as u64, perf.BytesWritten as u64)) } else { None }
-    }
-}
-
 async fn get_bluetooth_devices() -> Vec<BTDeviceInfo> {
     let mut results = Vec::new();
     let mut seen_ids = std::collections::HashSet::new();
@@ -565,7 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    main_window.on_request_drag({ let handle = window_handle.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w| { let _ = w.drag_window(); }); } } });
+    main_window.on_request_drag({ let handle = window_handle.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w: &winit::window::Window| { let _ = w.drag_window(); }); } } });
 
     let tray_menu = Menu::new();
     let show_monitor_item = MenuItem::new("Show Monitor", true, None);
@@ -592,15 +491,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(handle) = winit_win.window_handle() { if let RawWindowHandle::Win32(h) = handle.as_raw() { unsafe { context_menu.show_context_menu_for_hwnd(h.hwnd.get(), None); } } }
     };
 
-    main_window.on_show_context_menu({ let handle = window_handle.clone(); let show_fn = show_context.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w| show_fn(w)); } } });
-    main_bar.on_show_context_menu({ let handle = bar_handle.clone(); let show_fn = show_context.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w| show_fn(w)); } } });
+    main_window.on_show_context_menu({ let handle = window_handle.clone(); let show_fn = show_context.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w: &winit::window::Window| show_fn(w)); } } });
+    main_bar.on_show_context_menu({ let handle = bar_handle.clone(); let show_fn = show_context.clone(); move || { if let Some(ui) = handle.upgrade() { ui.window().with_winit_window(|w: &winit::window::Window| show_fn(w)); } } });
 
     let reposition_bar = {
         let bar_weak = bar_handle.clone();
         move |pos: &MainBarPosition| {
             if let Some(bar) = bar_weak.upgrade() {
                 bar.set_side(match pos { MainBarPosition::Top => "top", MainBarPosition::Bottom => "bottom", MainBarPosition::Left => "left", MainBarPosition::Right => "right" }.into());
-                bar.window().with_winit_window(|winit_win| {
+                bar.window().with_winit_window(|winit_win: &winit::window::Window| {
                     if let Some(monitor) = winit_win.primary_monitor() {
                         let scale = winit_win.scale_factor();
                         let (l_width, l_height) = if *pos == MainBarPosition::Top || *pos == MainBarPosition::Bottom { (400.0, 60.0) } else { (60.0, 400.0) };
